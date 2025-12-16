@@ -1,24 +1,14 @@
 import { defineStore } from "pinia";
 import { useSupabase } from "~/composables/useSupabase";
+
 function createInitialColumns() {
     return [
-        {
-            id: "todo",
-            title: "To do",
-            tasks: []
-        },
-        {
-            id: "doing",
-            title: "Doing",
-            tasks: []
-        },
-        {
-            id: "done",
-            title: "Done",
-            tasks: []
-        }
+        { id: "todo", title: "To do", tasks: [] },
+        { id: "doing", title: "Doing", tasks: [] },
+        { id: "done", title: "Done", tasks: [] }
     ];
 }
+
 export const useBoardStore = defineStore("board", {
     state: () => ({
         columns: createInitialColumns(),
@@ -28,35 +18,30 @@ export const useBoardStore = defineStore("board", {
     actions: {
         async fetchTasks() {
             const supabase = useSupabase();
-            if (!supabase) {
-                this.error = "Supabase client niet beschikbaar";
-                return;
-            }
+            if (!supabase) return;
             this.loading = true;
-            this.error = null;
             try {
                 const { data, error } = await supabase
                     .from("tasks")
                     .select("*")
-                    .order("created_at", { ascending: true });
+                    .order("position", { ascending: true });
                 if (error) throw error;
                 this.columns = createInitialColumns();
                 if (data) {
                     data.forEach((task) => {
-                        const column = this.columns.find((col) => col.id ===
-                            task.column_id);
+                        const column = this.columns.find((col) => col.id === task.column_id);
                         if (column) {
                             column.tasks.push({
                                 id: task.id,
                                 title: task.title,
-                                description: task.description || ""
+                                description: task.description || "",
+                                position: task.position
                             });
                         }
                     });
                 }
             } catch (err) {
                 this.error = err.message;
-                console.error("Fout bij ophalen taken:", err);
             } finally {
                 this.loading = false;
             }
@@ -64,157 +49,61 @@ export const useBoardStore = defineStore("board", {
         async addTaskToColumn(payload) {
             const { columnId, title, description } = payload;
             const supabase = useSupabase();
-            if (!supabase) {
-                this.error = "Supabase client niet beschikbaar";
-                return;
-            }
-            this.error = null;
+            const column = this.columns.find(c => c.id === columnId);
+            const newPosition = column ? column.tasks.length : 0;
             try {
                 const { data, error } = await supabase
                     .from("tasks")
-                    .insert({
-                        title,
-                        description: description || "",
-                        column_id: columnId
-                    })
-                    .select()
-                    .single();
+                    .insert({ title, description, column_id: columnId, position: newPosition })
+                    .select().single();
                 if (error) throw error;
-                const column = this.columns.find((col) => col.id === columnId);
-                if (column && data) {
-                    column.tasks.push({
-                        id: data.id,
-                        title: data.title,
-                        description: data.description || ""
-                    });
-                }
-            } catch (err) {
-                this.error = err.message;
-                console.error("Fout bij toevoegen taak:", err);
-                throw err;
-            }
+                if (column && data) column.tasks.push({ ...data });
+            } catch (err) { this.error = err.message; }
         },
-        async moveTask(payload) {
-            const { taskId, fromColumnId } = payload;
+        async moveTask(draggedTaskId, targetColumnId, targetTaskId = null) {
             const supabase = useSupabase();
-            if (!supabase) {
-                this.error = "Supabase client niet beschikbaar";
-                return;
+            let draggedTask = null;
+            let sourceColumn = null;
+            for (const col of this.columns) {
+                const found = col.tasks.find(t => t.id === draggedTaskId);
+                if (found) { draggedTask = found; sourceColumn = col; break; }
             }
-            const fromColumnIndex = this.columns.findIndex(
-                (col) => col.id === fromColumnId
-            );
-            if (fromColumnIndex === -1) return;
-            const toColumnIndex = fromColumnIndex + 1;
-            if (toColumnIndex >= this.columns.length) return;
-            const toColumn = this.columns[toColumnIndex];
-            this.error = null;
-            try {
-                const { error } = await supabase
-                    .from("tasks")
-                    .update({ column_id: toColumn.id })
-                    .eq("id", taskId);
-                if (error) throw error;
-                const fromColumn = this.columns[fromColumnIndex];
-                const taskIndex = fromColumn.tasks.findIndex(
-                    (task) => task.id === taskId
-                );
-                if (taskIndex !== -1) {
-                    const task = fromColumn.tasks.splice(taskIndex, 1)[0];
-                    toColumn.tasks.push(task);
-                }
-            } catch (err) {
-                this.error = err.message;
-                console.error("Fout bij verplaatsen taak:", err);
-                throw err;
+            if (!draggedTask) return;
+
+            const sourceIndex = sourceColumn.tasks.indexOf(draggedTask);
+            sourceColumn.tasks.splice(sourceIndex, 1);
+
+            const targetColumn = this.columns.find(col => col.id === targetColumnId);
+            if (targetTaskId) {
+                const targetIndex = targetColumn.tasks.findIndex(t => t.id === targetTaskId);
+                targetColumn.tasks.splice(targetIndex, 0, draggedTask);
+            } else {
+                targetColumn.tasks.push(draggedTask);
             }
-        },
-        async moveTaskBack(payload) {
-            const { taskId, fromColumnId } = payload;
-            const supabase = useSupabase();
-            if (!supabase) {
-                this.error = "Supabase client niet beschikbaar";
-                return;
-            }
-            const fromColumnIndex = this.columns.findIndex(
-                (col) => col.id === fromColumnId
-            );
-            if (fromColumnIndex === -1) return;
-            const toColumnIndex = fromColumnIndex - 1;
-            if (toColumnIndex < 0) return;
-            const toColumn = this.columns[toColumnIndex];
-            this.error = null;
-            try {
-                const { error } = await supabase
-                    .from("tasks")
-                    .update({ column_id: toColumn.id })
-                    .eq("id", taskId);
-                if (error) throw error;
-                const fromColumn = this.columns[fromColumnIndex];
-                const taskIndex = fromColumn.tasks.findIndex(
-                    (task) => task.id === taskId
-                );
-                if (taskIndex !== -1) {
-                    const task = fromColumn.tasks.splice(taskIndex, 1)[0];
-                    toColumn.tasks.push(task);
-                }
-            } catch (err) {
-                this.error = err.message;
-                console.error("Fout bij verplaatsen taak:", err);
-                throw err;
+
+            if (supabase) {
+                const updates = targetColumn.tasks.map((task, index) => {
+                    return supabase.from('tasks').update({ position: index, column_id: targetColumnId }).eq('id', task.id);
+                });
+                await Promise.all(updates);
             }
         },
         async deleteTask(payload) {
             const { taskId, fromColumnId } = payload;
             const supabase = useSupabase();
-            if (!supabase) {
-                this.error = "Supabase client niet beschikbaar";
-                return;
-            }
-            this.error = null;
             try {
-                const { error } = await supabase
-                    .from("tasks")
-                    .delete()
-                    .eq("id", taskId);
-                if (error) throw error;
-                const column = this.columns.find((col) => col.id === fromColumnId);
+                await supabase.from("tasks").delete().eq("id", taskId);
+                const column = this.columns.find(c => c.id === fromColumnId);
                 if (column) {
-                    const taskIndex = column.tasks.findIndex(
-                        (task) => task.id === taskId
-                    );
-                    if (taskIndex !== -1) {
-                        column.tasks.splice(taskIndex, 1);
-                    }
+                    const idx = column.tasks.findIndex(t => t.id === taskId);
+                    column.tasks.splice(idx, 1);
                 }
-            } catch (err) {
-                this.error = err.message;
-                console.error("Fout bij verwijderen taak:", err);
-                throw err;
-            }
+            } catch (err) { this.error = err.message; }
         },
         async resetBoard() {
             const supabase = useSupabase();
-            if (!supabase) {
-                this.error = "Supabase client niet beschikbaar";
-                return;
-            }
-            this.loading = true;
-            this.error = null;
-            try {
-                const { error } = await supabase
-                    .from("tasks")
-                    .delete()
-                    .neq("id", 0);
-                if (error) throw error;
-                this.columns = createInitialColumns();
-            } catch (err) {
-                this.error = err.message;
-                console.error("Fout bij resetten board:", err);
-                throw err;
-            } finally {
-                this.loading = false;
-            }
+            await supabase.from("tasks").delete().neq("id", 0);
+            this.columns = createInitialColumns();
         }
     }
 });
