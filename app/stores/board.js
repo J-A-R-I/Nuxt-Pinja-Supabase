@@ -102,8 +102,14 @@ export const useBoardStore = defineStore("board", {
         },
         async resetBoard() {
             const supabase = useSupabase();
-            await supabase.from("tasks").delete().neq("id", 0);
-            this.columns = createInitialColumns();
+            if (!supabase) return;
+            try {
+                const { error } = await supabase.from("tasks").delete().neq("id", 0);
+                if (error) throw error;
+                this.columns = createInitialColumns();
+            } catch (err) {
+                this.error = err.message;
+            }
         }
     }
 });
